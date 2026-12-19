@@ -24,6 +24,7 @@ public static class InternetControl
     private static bool _saved;       // сохранены прежние настройки прокси
     private static int _prevEnable;
     private static string? _prevServer;
+    private static string? _prevOverride;
     private static SiteFilter? _filter;
 
     public static bool Active { get { lock (Gate) return _active; } }
@@ -87,18 +88,22 @@ public static class InternetControl
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(SettingsKey, writable: true);
+            using var key = InteractiveUser.OpenCurrentUserSubKey(SettingsKey, writable: true);
             if (key is null) return;
 
             if (!_saved)
             {
                 _prevEnable = key.GetValue("ProxyEnable") is int e ? e : 0;
                 _prevServer = key.GetValue("ProxyServer") as string;
+                _prevOverride = key.GetValue("ProxyOverride") as string;
                 _saved = true;
             }
 
             key.SetValue("ProxyEnable", 1, RegistryValueKind.DWord);
             key.SetValue("ProxyServer", server, RegistryValueKind.String);
+            // Локальный релей, WebSocket и внутренние адреса должны идти мимо
+            // прокси-фильтра: сайт соревнования на 10.12.x.x иначе не загрузится.
+            key.SetValue("ProxyOverride", ProxyBypass.AddLocal(_prevOverride), RegistryValueKind.String);
             _active = true;
         }
         catch (Exception ex)
@@ -115,7 +120,7 @@ public static class InternetControl
 
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(SettingsKey, writable: true);
+            using var key = InteractiveUser.OpenCurrentUserSubKey(SettingsKey, writable: true);
             if (key is null) return;
 
             if (recover)
@@ -126,6 +131,9 @@ public static class InternetControl
                 {
                     key.SetValue("ProxyEnable", 0, RegistryValueKind.DWord);
                     key.DeleteValue("ProxyServer", throwOnMissingValue: false);
+                    string? stripped = ProxyBypass.RemoveLocal(key.GetValue("ProxyOverride") as string);
+                    if (stripped is null) key.DeleteValue("ProxyOverride", throwOnMissingValue: false);
+                    else key.SetValue("ProxyOverride", stripped, RegistryValueKind.String);
                     AgentJournal.Add("internet", "Сброшен прокси фильтра/блокировки после перезапуска агента");
                 }
                 return;
@@ -138,6 +146,8 @@ public static class InternetControl
                 key.SetValue("ProxyEnable", _prevEnable, RegistryValueKind.DWord);
                 if (_prevServer is null) key.DeleteValue("ProxyServer", throwOnMissingValue: false);
                 else key.SetValue("ProxyServer", _prevServer, RegistryValueKind.String);
+                if (_prevOverride is null) key.DeleteValue("ProxyOverride", throwOnMissingValue: false);
+                else key.SetValue("ProxyOverride", _prevOverride, RegistryValueKind.String);
             }
             else
             {
